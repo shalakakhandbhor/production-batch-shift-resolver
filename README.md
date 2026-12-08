@@ -32,7 +32,7 @@ Static spreadsheets cannot reveal downstream cascade delays or identify which ma
 The **Multi-Constraint Production Batch & Shift Conflict Resolver** provides a high-contrast operational console that recalculates production schedules immediately and deterministically whenever any plant parameter or What-If scenario changes:
 
 - **Pre-Populated Plant Dataset:** Loads a realistic precision-manufacturing dataset on first startup (`4` machine lines, `4` raw materials with restock ETAs, `4` multi-day shift windows, and `8` production orders) so schedules and conflicts are visible immediately.
-- **Interactive Timeline & Cascade Analysis:** Visualizes regular shift windows, overtime bands, machine downtime blocks, due-hour markers, and clear per-order constraint explanations.
+- **Interactive Timeline & Bottleneck Diagnostics:** Visualizes regular shift windows, overtime bands, machine downtime blocks, due-hour markers, `Day 1 (0–24h)` vs. `Full Horizon` timeline zoom, and `Day 1 Peak Load %` alongside full-horizon line utilization.
 - **What-If Simulation & Before/After Deltas:** Stress-test shift-hour overrides, overtime caps, machine breakdown windows, raw material delays/shortages, rush order injections, and dispatching rules while tracking live baseline and action deltas.
 - **Actionable Conflict Resolutions & Handover Brief:** Identifies the primary bottleneck line and material, provides one-click mitigations (split batches, authorize overtime, rebalance to underutilized lines, expedite material restocks, or switch dispatching rules), and exports a plain-text/Markdown **Shift Handover Brief**.
 - **Safe Persistence & Input Safeguards:** Validates and clamps invalid/negative/`NaN` inputs inline without crashing, and persists scenarios safely in `localStorage` with a one-click **Reset to Default**.
@@ -65,7 +65,7 @@ The **Multi-Constraint Production Batch & Shift Conflict Resolver** provides a h
 - **Frontend:** React 19, TypeScript 5.8 (Strict Mode, zero `any` types)
 - **Styling:** Tailwind CSS v4 (`@tailwindcss/vite`)
 - **Icons:** Lucide React
-- **Build & Test Tooling:** Vite 6, Vitest 3
+- **Build & Test Tooling:** Vite 6, Vitest 3, React Testing Library, jsdom
 
 ---
 

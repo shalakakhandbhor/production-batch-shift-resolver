@@ -152,21 +152,21 @@ export function KpiSummaryStrip({
             <Gauge className="h-4 w-4" aria-hidden="true" />
           </span>
         </div>
-        <p className="mt-2 truncate text-base font-bold text-[#1F1D2B]">
+        <p className="mt-2 text-base font-bold leading-snug text-[#1F1D2B]">
           {bottleneckMachine ? bottleneckMachine.machineName : 'None detected'}
         </p>
-        <p className="mt-1 truncate text-xs text-[#574F63]">
+        <p className="mt-1 text-xs text-[#574F63]">
           {bottleneckMachine
-            ? `${bottleneckMachine.utilizationPct}% load · ${bottleneckMachine.lateOrderCount} late`
+            ? `${bottleneckMachine.day1PeakLoadPct}% Day 1 peak · ${bottleneckMachine.lateOrderCount} late`
             : 'No active line load'}
         </p>
         {bottleneckShifted && (
-          <p className="mt-1 truncate text-[11px] font-semibold text-[#7D2441]">
+          <p className="mt-1 text-[11px] font-semibold text-[#7D2441]">
             Shifted from {baselineBottleneckMachineName}
           </p>
         )}
         {bottleneckMaterial && (
-          <p className="mt-0.5 truncate text-[11px] font-semibold text-[#8A5006]">
+          <p className="mt-0.5 text-[11px] leading-snug font-semibold text-[#8A5006]">
             Material watch: {bottleneckMaterial.name}
           </p>
         )}

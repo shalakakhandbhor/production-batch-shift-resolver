@@ -163,6 +163,7 @@ export interface MachineUtilizationMetric {
   downtimeHours: number;
   availableCalendarHours: number;
   utilizationPct: number;
+  day1PeakLoadPct: number;
   queuePressureHours: number;
   assignedOrderCount: number;
   lateOrderCount: number;

@@ -679,9 +679,29 @@ function executeScheduleCore(
     unscheduled.delete(order.id);
   }
 
+  const day1ShiftIndices = new Set(
+    dataset.shifts.filter((s) => s.windowStartHour < 24).map((s) => s.shiftIndex)
+  );
+
   const machineMetricsRaw: MachineUtilizationMetric[] = Array.from(machineStates.values()).map((mState) => {
     const calendarHours = mState.workingSegments.reduce((acc, s) => acc + (s.endHour - s.startHour), 0);
     const utilizationPct = calendarHours > EPS ? round2(Math.min(100, (mState.busyHours / calendarHours) * 100)) : 0;
+
+    let day1PeakLoadPct = 0;
+    for (const shiftIdx of day1ShiftIndices) {
+      const shiftCal = mState.workingSegments
+        .filter((s) => s.shiftIndex === shiftIdx)
+        .reduce((acc, s) => acc + (s.endHour - s.startHour), 0);
+      if (shiftCal <= EPS) continue;
+      const shiftBusy = allTimelineSegments
+        .filter((seg) => seg.machineId === mState.spec.id && seg.shiftIndex === shiftIdx)
+        .reduce((acc, seg) => acc + (seg.endHour - seg.startHour), 0);
+      const shiftPct = round2(Math.min(100, (shiftBusy / shiftCal) * 100));
+      if (shiftPct > day1PeakLoadPct) {
+        day1PeakLoadPct = shiftPct;
+      }
+    }
+
     return {
       machineId: mState.spec.id,
       machineName: mState.spec.name,
@@ -691,6 +711,7 @@ function executeScheduleCore(
       downtimeHours: mState.downtimeHours,
       availableCalendarHours: round2(calendarHours),
       utilizationPct,
+      day1PeakLoadPct,
       queuePressureHours: round2(mState.queuePressureHours),
       assignedOrderCount: mState.assignedOrderCount,
       lateOrderCount: mState.lateOrderCount,

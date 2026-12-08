@@ -32,7 +32,7 @@ export function buildShiftHandoverBrief(
     `- Due-Date Slip: ${summary.totalLatenessHours}h (${summary.lateOrders} late, ${summary.blockedOrders} blocked)`,
     `- Primary Bottleneck Line: ${
       bottleneckMachine
-        ? `${bottleneckMachine.machineName} (${bottleneckMachine.utilizationPct}% load, ${bottleneckMachine.lateOrderCount} late)`
+        ? `${bottleneckMachine.machineName} (${bottleneckMachine.day1PeakLoadPct}% Day 1 peak, ${bottleneckMachine.utilizationPct}% horizon, ${bottleneckMachine.lateOrderCount} late)`
         : 'None'
     }`,
   ];

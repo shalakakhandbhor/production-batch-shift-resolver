@@ -10,6 +10,8 @@ describe('schedulerEngine', () => {
     expect(runA).toEqual(runB);
     expect(runA.summary.totalOrders).toBe(8);
     expect(runA.bottleneckMachineId).not.toBeNull();
+    const cnc1 = runA.machineMetrics.find((m) => m.machineId === 'M-CNC-01');
+    expect(cnc1?.day1PeakLoadPct).toBe(78);
   });
 
   it('reduces total changeover setup hours under SETUP_MIN vs EDD and CR_SLACK', () => {

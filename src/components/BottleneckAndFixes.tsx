@@ -25,7 +25,7 @@ export function BottleneckAndFixes({
         <div className="border-b border-[#F6E9ED] pb-3">
           <h2 className="text-base font-bold text-[#1F1D2B]">Line Utilization &amp; Bottleneck Load</h2>
           <p className="mt-0.5 text-xs text-[#574F63]">
-            Highlights the highest-pressure line contributing to queue wait and downstream delays.
+            Tracks Day 1 peak shift load alongside full-horizon capacity to pinpoint constrained lines.
           </p>
         </div>
 
@@ -38,7 +38,7 @@ export function BottleneckAndFixes({
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-bold text-[#1F1D2B]">{metric.machineName}</span>
                   {metric.isBottleneck && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-[#7C4704]">
@@ -47,18 +47,21 @@ export function BottleneckAndFixes({
                     </span>
                   )}
                 </div>
-                <span className="font-mono-data text-sm font-bold text-[#1F1D2B]">
-                  {metric.utilizationPct}%
-                </span>
+                <div className="font-mono-data text-right">
+                  <span className="text-sm font-bold text-[#1F1D2B]">
+                    {metric.day1PeakLoadPct}% Day 1 peak
+                  </span>
+                  <span className="ml-2 text-xs text-[#6E5C6B]">({metric.utilizationPct}% horizon)</span>
+                </div>
               </div>
 
               <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[#EFE2E6]">
                 <div
-                  style={{ width: `${Math.min(100, metric.utilizationPct)}%` }}
+                  style={{ width: `${Math.min(100, metric.day1PeakLoadPct)}%` }}
                   className={`h-full rounded-full transition-all ${
                     metric.isBottleneck
                       ? 'bg-[#D97706]'
-                      : metric.utilizationPct >= 85
+                      : metric.day1PeakLoadPct >= 85
                         ? 'bg-[#C45B7B]'
                         : 'bg-[#2E7D5B]'
                   }`}

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Edit3, X } from 'lucide-react';
 import type {
   Machine,
@@ -20,6 +21,8 @@ interface ScheduleTimelineProps {
   onEditOrder: (orderId: string) => void;
 }
 
+type HorizonViewMode = 'DAY_1' | 'FULL';
+
 export function ScheduleTimeline({
   machines,
   shifts,
@@ -32,6 +35,8 @@ export function ScheduleTimeline({
   onSelectOrder,
   onEditOrder,
 }: ScheduleTimelineProps) {
+  const [viewMode, setViewMode] = useState<HorizonViewMode>('FULL');
+
   const maxSegmentEnd = segments.reduce((acc, s) => Math.max(acc, s.endHour), 0);
   const maxShiftEnd = shifts.reduce(
     (acc, s) =>
@@ -43,7 +48,8 @@ export function ScheduleTimeline({
       ),
     0
   );
-  const horizonHours = Math.max(24, Math.ceil(Math.max(maxSegmentEnd, maxShiftEnd) / 4) * 4);
+  const fullHorizonHours = Math.max(24, Math.ceil(Math.max(maxSegmentEnd, maxShiftEnd) / 4) * 4);
+  const horizonHours = viewMode === 'DAY_1' ? 24 : fullHorizonHours;
   const tickStep = horizonHours <= 24 ? 2 : 4;
   const ticks: number[] = [];
   for (let h = 0; h <= horizonHours; h += tickStep) {
@@ -55,7 +61,7 @@ export function ScheduleTimeline({
 
   return (
     <section aria-labelledby="timeline-heading" className="surface-card rounded-2xl p-5 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F6E9ED] pb-4">
+      <div className="flex flex-col gap-3 border-b border-[#F6E9ED] pb-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 id="timeline-heading" className="text-base font-bold text-[#1F1D2B]">
             Production Line &amp; Shift Timeline
@@ -65,23 +71,46 @@ export function ScheduleTimeline({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs text-[#3B3345]">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-xs bg-[#2E7D5B]" aria-hidden="true" />
-            On-Time Regular
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-xs border border-[#C6831E] bg-[#FCD88B]" aria-hidden="true" />
-            Overtime Segment
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-3 rounded-xs bg-[#BE185D]" aria-hidden="true" />
-            Late Delivery
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="downtime-hatch h-3 w-3 rounded-xs border border-[#F472B6]" aria-hidden="true" />
-            Downtime
-          </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-xl border border-[#EED9E0] bg-[#FAF4F6] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode('DAY_1')}
+              className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                viewMode === 'DAY_1' ? 'bg-white text-[#1F1D2B] shadow-xs' : 'text-[#5E5469] hover:text-[#1F1D2B]'
+              }`}
+            >
+              Day 1 (0–24h)
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('FULL')}
+              className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                viewMode === 'FULL' ? 'bg-white text-[#1F1D2B] shadow-xs' : 'text-[#5E5469] hover:text-[#1F1D2B]'
+              }`}
+            >
+              Full Horizon ({fullHorizonHours}h)
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[#3B3345]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-xs bg-[#2E7D5B]" aria-hidden="true" />
+              On-Time Regular
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-xs border border-[#C6831E] bg-[#FCD88B]" aria-hidden="true" />
+              Overtime Segment
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-xs bg-[#BE185D]" aria-hidden="true" />
+              Late Delivery
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="downtime-hatch h-3 w-3 rounded-xs border border-[#F472B6]" aria-hidden="true" />
+              Downtime
+            </span>
+          </div>
         </div>
       </div>
 
@@ -96,8 +125,9 @@ export function ScheduleTimeline({
             <div className="w-52 shrink-0 pr-3 text-[11px] font-semibold tracking-wider text-[#6E5C6B] uppercase">
               Active Shifts
             </div>
-            <div className="relative h-6 flex-1">
+            <div className="relative h-6 flex-1 overflow-hidden">
               {shifts.map((shift) => {
+                if (shift.windowStartHour >= horizonHours) return null;
                 const reg = shiftHoursOverride ?? shift.regularHours;
                 const ot = maxOvertimeHoursOverride ?? shift.maxOvertimeHours;
                 const left = (shift.windowStartHour / horizonHours) * 100;
@@ -142,8 +172,12 @@ export function ScheduleTimeline({
           {/* Machine Rows */}
           <div className="divide-y divide-[#F6E9ED]">
             {machines.map((machine) => {
-              const machineSegments = segments.filter((s) => s.machineId === machine.id);
-              const machineDowntimes = downtimes.filter((d) => d.machineId === machine.id);
+              const machineSegments = segments.filter(
+                (s) => s.machineId === machine.id && s.startHour < horizonHours
+              );
+              const machineDowntimes = downtimes.filter(
+                (d) => d.machineId === machine.id && d.startHour < horizonHours
+              );
               const showDuePin =
                 selectedResult &&
                 selectedResult.assignedMachineId === machine.id &&
@@ -159,7 +193,7 @@ export function ScheduleTimeline({
                     </div>
                   </div>
 
-                  <div className="relative h-12 flex-1 rounded-xl border border-[#EED9E0] bg-[#FAF5F6]">
+                  <div className="relative h-12 flex-1 overflow-hidden rounded-xl border border-[#EED9E0] bg-[#FAF5F6]">
                     {/* Vertical Tick Gridlines */}
                     {ticks.map((tick) => (
                       <div
@@ -171,21 +205,26 @@ export function ScheduleTimeline({
 
                     {/* Shift Regular & Overtime Background Bands */}
                     {shifts.map((shift) => {
+                      if (shift.windowStartHour >= horizonHours) return null;
                       const regHrs = shiftHoursOverride ?? Math.min(shift.regularHours, machine.shiftHours);
                       const otHrs =
                         maxOvertimeHoursOverride ?? Math.min(shift.maxOvertimeHours, machine.maxOvertimeHours);
                       const regLeft = (shift.windowStartHour / horizonHours) * 100;
-                      const regWidth = (regHrs / horizonHours) * 100;
-                      const otLeft = ((shift.windowStartHour + regHrs) / horizonHours) * 100;
-                      const otWidth = (otHrs / horizonHours) * 100;
+                      const regWidth = Math.min(100 - regLeft, (regHrs / horizonHours) * 100);
+                      const otStart = shift.windowStartHour + regHrs;
+                      const otLeft = (otStart / horizonHours) * 100;
+                      const otWidth =
+                        otStart < horizonHours ? Math.min(100 - otLeft, (otHrs / horizonHours) * 100) : 0;
 
                       return (
                         <div key={shift.shiftIndex}>
-                          <div
-                            style={{ left: `${regLeft}%`, width: `${regWidth}%` }}
-                            className="absolute inset-y-0 border-r border-[#EFE2E6] bg-white/85"
-                          />
-                          {otHrs > 0 && (
+                          {regWidth > 0 && (
+                            <div
+                              style={{ left: `${regLeft}%`, width: `${regWidth}%` }}
+                              className="absolute inset-y-0 border-r border-[#EFE2E6] bg-white/85"
+                            />
+                          )}
+                          {otWidth > 0 && (
                             <div
                               style={{ left: `${otLeft}%`, width: `${otWidth}%` }}
                               className="absolute inset-y-0 border-r border-amber-200 bg-[#FEF7E6]/80"
@@ -198,7 +237,8 @@ export function ScheduleTimeline({
                     {/* Machine Downtime Windows */}
                     {machineDowntimes.map((dt) => {
                       const left = (dt.startHour / horizonHours) * 100;
-                      const width = Math.max(0.8, ((dt.endHour - dt.startHour) / horizonHours) * 100);
+                      const clippedEnd = Math.min(dt.endHour, horizonHours);
+                      const width = Math.max(0.8, ((clippedEnd - dt.startHour) / horizonHours) * 100);
                       return (
                         <div
                           key={dt.id}
@@ -231,7 +271,8 @@ export function ScheduleTimeline({
                       const isLate = orderInfo?.status === 'LATE' || orderInfo?.status === 'CAPACITY_OVERFLOW';
                       const isSelected = selectedOrderId === seg.orderId;
                       const left = (seg.startHour / horizonHours) * 100;
-                      const width = Math.max(1.8, ((seg.endHour - seg.startHour) / horizonHours) * 100);
+                      const clippedEnd = Math.min(seg.endHour, horizonHours);
+                      const width = Math.max(2.2, ((clippedEnd - seg.startHour) / horizonHours) * 100);
 
                       let colorClass = 'bg-[#2E7D5B] text-white border-[#215C43] hover:bg-[#24664A]';
                       if (isLate && seg.isOvertime) {
