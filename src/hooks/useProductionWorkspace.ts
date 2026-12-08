@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_PLANT_DATASET, DEFAULT_SIMULATION_SCENARIO } from '../data/sampleDataset';
 import { runProductionSchedule } from '../engine/schedulerEngine';
 import {
@@ -6,10 +6,12 @@ import {
   resetScenarioStorage,
   saveScenarioToStorage,
 } from '../engine/validators';
+import { buildShiftHandoverBrief } from '../utils/handoverBrief';
 import type {
   PlantDataset,
   ProductionOrder,
   ResolutionSuggestion,
+  ScheduleSimulationResult,
   SchedulingHeuristic,
   SimulationScenario,
 } from '../types/production';
@@ -24,6 +26,33 @@ function buildUniqueOrderId(baseId: string, existingIds: Set<string>): string {
   return candidate;
 }
 
+function formatImpactDeltaSuffix(
+  before: ScheduleSimulationResult,
+  after: ScheduleSimulationResult
+): string {
+  const parts: string[] = [];
+  const onTimeDiff = Math.round((after.summary.onTimeRatePct - before.summary.onTimeRatePct) * 10) / 10;
+  const slipDiff = Math.round((after.summary.totalLatenessHours - before.summary.totalLatenessHours) * 100) / 100;
+  const otDiff = Math.round((after.summary.totalOvertimeHours - before.summary.totalOvertimeHours) * 100) / 100;
+
+  if (Math.abs(onTimeDiff) >= 0.1) {
+    parts.push(`On-Time ${before.summary.onTimeRatePct}% -> ${after.summary.onTimeRatePct}%`);
+  }
+  if (Math.abs(slipDiff) >= 0.05) {
+    parts.push(`Due-Date Slip ${before.summary.totalLatenessHours}h -> ${after.summary.totalLatenessHours}h`);
+  }
+  if (Math.abs(otDiff) >= 0.05) {
+    parts.push(`Overtime ${before.summary.totalOvertimeHours}h -> ${after.summary.totalOvertimeHours}h`);
+  }
+  if (before.bottleneckMachineId !== after.bottleneckMachineId) {
+    const afterName =
+      after.machineMetrics.find((m) => m.machineId === after.bottleneckMachineId)?.machineName ?? 'None';
+    parts.push(`Bottleneck -> ${afterName}`);
+  }
+
+  return parts.length > 0 ? ` (${parts.join(' · ')})` : '';
+}
+
 export function useProductionWorkspace() {
   const [initialState] = useState(() => loadScenarioFromStorage());
   const [dataset, setDataset] = useState<PlantDataset>(initialState.dataset);
@@ -32,6 +61,7 @@ export function useProductionWorkspace() {
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [handoverPreviewText, setHandoverPreviewText] = useState<string | null>(null);
 
   useEffect(() => {
     saveScenarioToStorage({ dataset, scenario });
@@ -42,6 +72,19 @@ export function useProductionWorkspace() {
     () => runProductionSchedule(DEFAULT_PLANT_DATASET, DEFAULT_SIMULATION_SCENARIO),
     []
   );
+
+  const previousSimulationRef = useRef<ScheduleSimulationResult>(simulation);
+  const pendingNoticePrefixRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (pendingNoticePrefixRef.current) {
+      const prefix = pendingNoticePrefixRef.current;
+      pendingNoticePrefixRef.current = null;
+      const suffix = formatImpactDeltaSuffix(previousSimulationRef.current, simulation);
+      setActionNotice(`${prefix}${suffix}`);
+    }
+    previousSimulationRef.current = simulation;
+  }, [simulation]);
 
   const hasCustomChanges = useMemo(
     () =>
@@ -60,16 +103,30 @@ export function useProductionWorkspace() {
     return [...dataset.orders, ...scenario.injectedUrgentOrders].find((o) => o.id === editingOrderId) ?? null;
   }, [dataset.orders, editingOrderId, scenario.injectedUrgentOrders]);
 
+  const updateScenarioWithImpact = (
+    updater: (prev: SimulationScenario) => SimulationScenario,
+    noticeLabel: string
+  ) => {
+    pendingNoticePrefixRef.current = noticeLabel;
+    setScenario(updater);
+  };
+
   const handleHeuristicChange = (heuristic: SchedulingHeuristic) => {
-    setScenario((prev) => ({ ...prev, heuristic }));
+    if (heuristic === scenario.heuristic) return;
+    updateScenarioWithImpact(
+      (prev) => ({ ...prev, heuristic }),
+      `Switched dispatching rule to ${heuristic}`
+    );
   };
 
   const handleResetDefaults = () => {
     const clean = resetScenarioStorage();
+    pendingNoticePrefixRef.current = null;
     setDataset(clean.dataset);
     setScenario(clean.scenario);
     setSelectedOrderId(null);
-    setActionNotice('Restored default plant dataset and baseline parameters.');
+    setHandoverPreviewText(null);
+    setActionNotice('Restored default plant dataset and baseline schedule.');
   };
 
   const handleInjectRushPreset = () => {
@@ -91,15 +148,18 @@ export function useProductionWorkspace() {
       ],
       compatibleMachineIds: ['M-CNC-01', 'M-CNC-02'],
     };
-    setScenario((prev) => ({
-      ...prev,
-      injectedUrgentOrders: [...prev.injectedUrgentOrders, rushOrder],
-    }));
-    setActionNotice(`Injected Priority-5 rush order ${rushOrder.orderCode}.`);
+    updateScenarioWithImpact(
+      (prev) => ({
+        ...prev,
+        injectedUrgentOrders: [...prev.injectedUrgentOrders, rushOrder],
+      }),
+      `Injected Priority-5 rush order ${rushOrder.orderCode}`
+    );
   };
 
   const handleSaveOrder = (savedOrder: ProductionOrder, asUrgentInjection: boolean) => {
     if (editingOrderId) {
+      pendingNoticePrefixRef.current = `Updated order ${savedOrder.orderCode}`;
       if (injectedOrderIds.has(editingOrderId)) {
         setScenario((prev) => ({
           ...prev,
@@ -113,25 +173,27 @@ export function useProductionWorkspace() {
           orders: prev.orders.map((o) => (o.id === editingOrderId ? savedOrder : o)),
         }));
       }
-      setActionNotice(`Updated order ${savedOrder.orderCode}.`);
     } else if (asUrgentInjection) {
-      setScenario((prev) => ({
-        ...prev,
-        injectedUrgentOrders: [...prev.injectedUrgentOrders, savedOrder],
-      }));
-      setActionNotice(`Injected rush order ${savedOrder.orderCode}.`);
+      updateScenarioWithImpact(
+        (prev) => ({
+          ...prev,
+          injectedUrgentOrders: [...prev.injectedUrgentOrders, savedOrder],
+        }),
+        `Injected rush order ${savedOrder.orderCode}`
+      );
     } else {
+      pendingNoticePrefixRef.current = `Added order ${savedOrder.orderCode}`;
       setDataset((prev) => ({
         ...prev,
         orders: [...prev.orders, savedOrder],
       }));
-      setActionNotice(`Added order ${savedOrder.orderCode} to plant schedule.`);
     }
     setModalOpen(false);
     setEditingOrderId(null);
   };
 
   const handleDeleteOrder = (orderId: string) => {
+    pendingNoticePrefixRef.current = 'Removed order from schedule';
     if (injectedOrderIds.has(orderId)) {
       setScenario((prev) => ({
         ...prev,
@@ -150,38 +212,44 @@ export function useProductionWorkspace() {
 
   const handleApplySuggestion = (suggestion: ResolutionSuggestion) => {
     if (suggestion.actionType === 'ADJUST_SEQUENCE' && suggestion.suggestedHeuristic) {
-      setScenario((prev) => ({ ...prev, heuristic: suggestion.suggestedHeuristic! }));
-      setActionNotice(`Applied fix: switched dispatching rule to ${suggestion.suggestedHeuristic}.`);
+      updateScenarioWithImpact(
+        (prev) => ({ ...prev, heuristic: suggestion.suggestedHeuristic! }),
+        `Applied fix: switched dispatching rule to ${suggestion.suggestedHeuristic}`
+      );
       return;
     }
 
     if (suggestion.actionType === 'ALLOW_OVERTIME') {
       const currentOt = scenario.maxOvertimeHoursOverride ?? 2;
       const nextOt = Math.min(12, currentOt + 1.5);
-      setScenario((prev) => ({
-        ...prev,
-        maxOvertimeHoursOverride: nextOt,
-      }));
-      setActionNotice(`Applied fix: raised max shift overtime cap to ${nextOt}h.`);
+      updateScenarioWithImpact(
+        (prev) => ({
+          ...prev,
+          maxOvertimeHoursOverride: nextOt,
+        }),
+        `Applied fix: raised max shift overtime cap to ${nextOt}h`
+      );
       return;
     }
 
     if (suggestion.actionType === 'EXPEDITE_MATERIAL' && suggestion.targetMaterialId) {
       const matId = suggestion.targetMaterialId;
-      setScenario((prev) => {
-        const existing = prev.materialAdjustments.find((a) => a.materialId === matId);
-        const updated = existing
-          ? { ...existing, delayHours: existing.delayHours - 4 }
-          : { materialId: matId, delayHours: -4, availableQtyMultiplier: 1 };
-        return {
-          ...prev,
-          materialAdjustments: [
-            ...prev.materialAdjustments.filter((a) => a.materialId !== matId),
-            updated,
-          ],
-        };
-      });
-      setActionNotice(`Applied fix: ${suggestion.title}.`);
+      updateScenarioWithImpact(
+        (prev) => {
+          const existing = prev.materialAdjustments.find((a) => a.materialId === matId);
+          const updated = existing
+            ? { ...existing, delayHours: existing.delayHours - 4 }
+            : { materialId: matId, delayHours: -4, availableQtyMultiplier: 1 };
+          return {
+            ...prev,
+            materialAdjustments: [
+              ...prev.materialAdjustments.filter((a) => a.materialId !== matId),
+              updated,
+            ],
+          };
+        },
+        `Applied fix: ${suggestion.title}`
+      );
       return;
     }
 
@@ -191,6 +259,7 @@ export function useProductionWorkspace() {
       const updateList = (orders: ProductionOrder[]) =>
         orders.map((o) => (o.id === targetId ? { ...o, compatibleMachineIds: [machineId] } : o));
 
+      pendingNoticePrefixRef.current = `Applied fix: ${suggestion.title}`;
       if (injectedOrderIds.has(targetId)) {
         setScenario((prev) => ({
           ...prev,
@@ -199,7 +268,6 @@ export function useProductionWorkspace() {
       } else {
         setDataset((prev) => ({ ...prev, orders: updateList(prev.orders) }));
       }
-      setActionNotice(`Applied fix: ${suggestion.title}.`);
       return;
     }
 
@@ -230,6 +298,7 @@ export function useProductionWorkspace() {
         return [...orders.slice(0, idx), partA, partB, ...orders.slice(idx + 1)];
       };
 
+      pendingNoticePrefixRef.current = `Applied fix: ${suggestion.title}`;
       if (injectedOrderIds.has(targetId)) {
         setScenario((prev) => ({
           ...prev,
@@ -238,14 +307,33 @@ export function useProductionWorkspace() {
       } else {
         setDataset((prev) => ({ ...prev, orders: splitInList(prev.orders) }));
       }
-      setActionNotice(`Applied fix: ${suggestion.title}.`);
     }
+  };
+
+  const handleCopyHandoverBrief = async () => {
+    const brief = buildShiftHandoverBrief(dataset, scenario, simulation);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(brief);
+        setActionNotice('Shift handover summary copied to clipboard.');
+        return;
+      }
+    } catch {
+      // Fallback below opens a copyable brief panel when clipboard access is blocked
+    }
+    setHandoverPreviewText(brief);
+    setActionNotice('Shift handover summary prepared below for copying.');
   };
 
   return {
     dataset,
     scenario,
-    setScenario,
+    setScenario: (next: SimulationScenario, notice?: string) => {
+      if (notice) {
+        pendingNoticePrefixRef.current = notice;
+      }
+      setScenario(next);
+    },
     simulation,
     baselineSimulation,
     hasCustomChanges,
@@ -259,11 +347,14 @@ export function useProductionWorkspace() {
     editingOrder,
     actionNotice,
     setActionNotice,
+    handoverPreviewText,
+    setHandoverPreviewText,
     handleHeuristicChange,
     handleResetDefaults,
     handleInjectRushPreset,
     handleSaveOrder,
     handleDeleteOrder,
     handleApplySuggestion,
+    handleCopyHandoverBrief,
   };
 }

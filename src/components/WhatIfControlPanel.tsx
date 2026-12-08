@@ -13,7 +13,7 @@ interface WhatIfControlPanelProps {
   machines: Machine[];
   materials: RawMaterial[];
   scenario: SimulationScenario;
-  onScenarioChange: (next: SimulationScenario) => void;
+  onScenarioChange: (next: SimulationScenario, notice?: string) => void;
   onInjectRushPreset: () => void;
 }
 
@@ -80,22 +80,28 @@ export function WhatIfControlPanel({
     }
 
     setShiftError(null);
-    onScenarioChange({
-      ...scenario,
-      shiftHoursOverride: nextShift,
-      maxOvertimeHoursOverride: nextOt,
-    });
+    onScenarioChange(
+      {
+        ...scenario,
+        shiftHoursOverride: nextShift,
+        maxOvertimeHoursOverride: nextOt,
+      },
+      'Updated plant shift & overtime policy'
+    );
   };
 
   const handleClearShiftPolicy = () => {
     setShiftInput('');
     setOvertimeInput('');
     setShiftError(null);
-    onScenarioChange({
-      ...scenario,
-      shiftHoursOverride: null,
-      maxOvertimeHoursOverride: null,
-    });
+    onScenarioChange(
+      {
+        ...scenario,
+        shiftHoursOverride: null,
+        maxOvertimeHoursOverride: null,
+      },
+      'Cleared shift & overtime overrides'
+    );
   };
 
   const handleAddDowntime = () => {
@@ -116,6 +122,7 @@ export function WhatIfControlPanel({
     }
 
     setDtError(null);
+    const machineName = machines.find((m) => m.id === dtMachineId)?.name ?? dtMachineId;
     const newWindow: MachineDowntimeWindow = {
       id: `DT-${Date.now()}`,
       machineId: dtMachineId,
@@ -124,17 +131,23 @@ export function WhatIfControlPanel({
       reason: dtReason.trim() || 'Unplanned Breakdown',
     };
 
-    onScenarioChange({
-      ...scenario,
-      machineDowntimes: [...scenario.machineDowntimes, newWindow],
-    });
+    onScenarioChange(
+      {
+        ...scenario,
+        machineDowntimes: [...scenario.machineDowntimes, newWindow],
+      },
+      `Added downtime window on ${machineName} (${start}h–${end}h)`
+    );
   };
 
   const handleRemoveDowntime = (id: string) => {
-    onScenarioChange({
-      ...scenario,
-      machineDowntimes: scenario.machineDowntimes.filter((d) => d.id !== id),
-    });
+    onScenarioChange(
+      {
+        ...scenario,
+        machineDowntimes: scenario.machineDowntimes.filter((d) => d.id !== id),
+      },
+      'Removed machine downtime window'
+    );
   };
 
   const handleApplyMaterialAdj = () => {
@@ -155,6 +168,7 @@ export function WhatIfControlPanel({
     }
 
     setMatError(null);
+    const matName = materials.find((m) => m.id === matId)?.name ?? matId;
     const nextAdj: MaterialAdjustment = {
       materialId: matId,
       delayHours: delay,
@@ -162,43 +176,55 @@ export function WhatIfControlPanel({
     };
 
     const filtered = scenario.materialAdjustments.filter((a) => a.materialId !== matId);
-    onScenarioChange({
-      ...scenario,
-      materialAdjustments: [...filtered, nextAdj],
-    });
+    onScenarioChange(
+      {
+        ...scenario,
+        materialAdjustments: [...filtered, nextAdj],
+      },
+      `Updated ${matName} supply (${stockPct}% stock, ${delay >= 0 ? `+${delay}h` : `${delay}h`} ETA)`
+    );
   };
 
   const handleRemoveMaterialAdj = (materialId: string) => {
-    onScenarioChange({
-      ...scenario,
-      materialAdjustments: scenario.materialAdjustments.filter((a) => a.materialId !== materialId),
-    });
+    onScenarioChange(
+      {
+        ...scenario,
+        materialAdjustments: scenario.materialAdjustments.filter((a) => a.materialId !== materialId),
+      },
+      'Cleared material supply override'
+    );
   };
 
   const handleRemoveInjectedOrder = (orderId: string) => {
-    onScenarioChange({
-      ...scenario,
-      injectedUrgentOrders: scenario.injectedUrgentOrders.filter((o: ProductionOrder) => o.id !== orderId),
-    });
+    onScenarioChange(
+      {
+        ...scenario,
+        injectedUrgentOrders: scenario.injectedUrgentOrders.filter((o: ProductionOrder) => o.id !== orderId),
+      },
+      'Removed injected rush order'
+    );
   };
 
   const handleSimulateLineBreakdownPreset = () => {
     const targetMachine = machines[0];
     if (!targetMachine) return;
     setDtError(null);
-    onScenarioChange({
-      ...scenario,
-      machineDowntimes: [
-        ...scenario.machineDowntimes,
-        {
-          id: `DT-PRESET-${Date.now()}`,
-          machineId: targetMachine.id,
-          startHour: 3,
-          endHour: 7,
-          reason: 'Motor thermal fault (simulated)',
-        },
-      ],
-    });
+    onScenarioChange(
+      {
+        ...scenario,
+        machineDowntimes: [
+          ...scenario.machineDowntimes,
+          {
+            id: `DT-PRESET-${Date.now()}`,
+            machineId: targetMachine.id,
+            startHour: 3,
+            endHour: 7,
+            reason: 'Motor thermal fault (simulated)',
+          },
+        ],
+      },
+      `Simulated ${targetMachine.name} breakdown (3h–7h)`
+    );
   };
 
   const handleSimulateSupplierDelayPreset = () => {
@@ -206,23 +232,23 @@ export function WhatIfControlPanel({
     if (!targetMaterial) return;
     setMatError(null);
     const others = scenario.materialAdjustments.filter((a) => a.materialId !== targetMaterial.id);
-    onScenarioChange({
-      ...scenario,
-      materialAdjustments: [
-        ...others,
-        { materialId: targetMaterial.id, delayHours: 6, availableQtyMultiplier: 0.6 },
-      ],
-    });
+    onScenarioChange(
+      {
+        ...scenario,
+        materialAdjustments: [
+          ...others,
+          { materialId: targetMaterial.id, delayHours: 6, availableQtyMultiplier: 0.6 },
+        ],
+      },
+      `Simulated ${targetMaterial.name} delay (+6h ETA, 60% stock)`
+    );
   };
 
   return (
-    <section
-      aria-labelledby="whatif-heading"
-      className="surface-card rounded-2xl p-5 sm:p-6"
-    >
+    <section aria-labelledby="whatif-heading" className="surface-card rounded-2xl p-5 sm:p-6">
       <div className="flex flex-col gap-3 border-b border-[#F6E9ED] pb-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FDF2F5] text-[#8F2D4D]">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FDF2F5] text-[#8F2D4D]">
             <Sliders className="h-4 w-4" aria-hidden="true" />
           </div>
           <div>
@@ -284,6 +310,7 @@ export function WhatIfControlPanel({
                 max={24}
                 step={0.5}
                 placeholder="Default (8h)"
+                aria-invalid={shiftError !== null}
                 value={shiftInput}
                 onChange={(e) => {
                   setShiftInput(e.target.value);
@@ -303,6 +330,7 @@ export function WhatIfControlPanel({
                 max={12}
                 step={0.5}
                 placeholder="Default (2h)"
+                aria-invalid={shiftError !== null}
                 value={overtimeInput}
                 onChange={(e) => {
                   setOvertimeInput(e.target.value);
@@ -380,6 +408,7 @@ export function WhatIfControlPanel({
                   min={0}
                   max={720}
                   step={0.5}
+                  aria-invalid={dtError !== null}
                   value={dtStart}
                   onChange={(e) => {
                     setDtStart(e.target.value);
@@ -398,6 +427,7 @@ export function WhatIfControlPanel({
                   min={0.5}
                   max={720}
                   step={0.5}
+                  aria-invalid={dtError !== null}
                   value={dtEnd}
                   onChange={(e) => {
                     setDtEnd(e.target.value);
@@ -504,6 +534,7 @@ export function WhatIfControlPanel({
                   min={-48}
                   max={240}
                   step={1}
+                  aria-invalid={matError !== null}
                   value={matDelay}
                   onChange={(e) => {
                     setMatDelay(e.target.value);
@@ -522,6 +553,7 @@ export function WhatIfControlPanel({
                   min={0}
                   max={500}
                   step={5}
+                  aria-invalid={matError !== null}
                   value={matStockPct}
                   onChange={(e) => {
                     setMatStockPct(e.target.value);

@@ -26,13 +26,21 @@ export default function App() {
     editingOrder,
     actionNotice,
     setActionNotice,
+    handoverPreviewText,
+    setHandoverPreviewText,
     handleHeuristicChange,
     handleResetDefaults,
     handleInjectRushPreset,
     handleSaveOrder,
     handleDeleteOrder,
     handleApplySuggestion,
+    handleCopyHandoverBrief,
   } = useProductionWorkspace();
+
+  const baselineBottleneckMachineName =
+    baselineSimulation.machineMetrics.find(
+      (m) => m.machineId === baselineSimulation.bottleneckMachineId
+    )?.machineName ?? null;
 
   return (
     <div className="min-h-screen bg-[#FFFBF8] text-[#1F1D2B]">
@@ -44,6 +52,7 @@ export default function App() {
           setEditingOrderId(null);
           setModalOpen(true);
         }}
+        onCopyHandoverBrief={handleCopyHandoverBrief}
         onResetDefaults={handleResetDefaults}
         hasCustomChanges={hasCustomChanges}
       />
@@ -70,6 +79,33 @@ export default function App() {
           </div>
         )}
 
+        {handoverPreviewText && (
+          <section
+            aria-label="Shift Handover Brief"
+            className="surface-card rounded-2xl p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between border-b border-[#F6E9ED] pb-2.5">
+              <h2 className="text-sm font-bold text-[#1F1D2B]">Shift Handover Brief</h2>
+              <button
+                type="button"
+                aria-label="Close handover brief"
+                onClick={() => setHandoverPreviewText(null)}
+                className="rounded-lg p-1 text-[#574F63] hover:bg-[#FAF4F6]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <textarea
+              readOnly
+              aria-label="Shift handover summary text"
+              rows={10}
+              value={handoverPreviewText}
+              onFocus={(e) => e.currentTarget.select()}
+              className="font-mono-data mt-3 w-full rounded-xl border border-[#E0CFD5] bg-[#FCF8F7] p-3 text-xs text-[#1F1D2B]"
+            />
+          </section>
+        )}
+
         {simulation.validationIssues.length > 0 && (
           <div
             role="status"
@@ -93,6 +129,7 @@ export default function App() {
         <KpiSummaryStrip
           summary={simulation.summary}
           baselineSummary={baselineSimulation.summary}
+          baselineBottleneckMachineName={baselineBottleneckMachineName}
           hasCustomChanges={hasCustomChanges}
           machineMetrics={simulation.machineMetrics}
           materialSummaries={simulation.materialSummaries}

@@ -54,10 +54,7 @@ export function ScheduleTimeline({
   const selectedResult = selectedOrderId ? orderMap.get(selectedOrderId) ?? null : null;
 
   return (
-    <section
-      aria-labelledby="timeline-heading"
-      className="surface-card rounded-2xl p-5 sm:p-6"
-    >
+    <section aria-labelledby="timeline-heading" className="surface-card rounded-2xl p-5 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F6E9ED] pb-4">
         <div>
           <h2 id="timeline-heading" className="text-base font-bold text-[#1F1D2B]">
@@ -88,7 +85,11 @@ export function ScheduleTimeline({
         </div>
       </div>
 
-      <div className="mt-4 overflow-x-auto">
+      <p className="mt-2 text-[11px] font-medium text-[#6E5C6B] sm:hidden">
+        Swipe horizontally to inspect the full shift horizon.
+      </p>
+
+      <div className="mt-3 overflow-x-auto pb-1">
         <div className="min-w-[780px]">
           {/* Shift Window Header Strip */}
           <div className="flex items-center pb-1.5">
@@ -203,6 +204,7 @@ export function ScheduleTimeline({
                           key={dt.id}
                           style={{ left: `${left}%`, width: `${width}%` }}
                           title={`Downtime: ${dt.reason} (${dt.startHour}h–${dt.endHour}h)`}
+                          aria-label={`Downtime on ${machine.name} from ${dt.startHour}h to ${dt.endHour}h: ${dt.reason}`}
                           className="downtime-hatch absolute inset-y-1 z-10 flex items-center justify-center overflow-hidden rounded-md border border-[#E11D48]/50 px-1 text-[10px] font-bold text-[#881337]"
                         >
                           <span className="truncate">DOWN</span>
@@ -240,10 +242,14 @@ export function ScheduleTimeline({
                         colorClass = 'bg-[#FCD88B] text-[#2F2107] border-[#C6831E] hover:bg-[#F7CA68]';
                       }
 
+                      const ariaState = isLate ? 'Late' : seg.isOvertime ? 'Overtime' : 'On Time';
+
                       return (
                         <button
                           key={`${seg.orderId}-${seg.startHour}-${idx}`}
                           type="button"
+                          aria-pressed={isSelected}
+                          aria-label={`${seg.orderCode}, ${seg.productName}, ${seg.startHour}h to ${seg.endHour}h, ${ariaState}`}
                           onClick={() => onSelectOrder(isSelected ? null : seg.orderId)}
                           style={{ left: `${left}%`, width: `${width}%` }}
                           title={`${seg.orderCode} (${seg.productName}): ${seg.startHour}h–${seg.endHour}h${seg.isOvertime ? ' [Overtime]' : ''}`}

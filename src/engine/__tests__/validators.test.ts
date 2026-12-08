@@ -12,12 +12,13 @@ import {
 } from '../validators';
 
 describe('validators', () => {
-  it('clamps out-of-range, negative, and NaN numeric values safely', () => {
+  it('clamps out-of-range, negative, NaN, and Infinity numeric values safely', () => {
     const issues: Array<{ field: string; message: string; severity: 'error' | 'warning' }> = [];
     expect(clampFiniteNumber(-5, 1, 100, 10, 'batchSize', issues)).toBe(1);
     expect(clampFiniteNumber(Number.NaN, 1, 100, 10, 'units', issues)).toBe(10);
+    expect(clampFiniteNumber(Number.POSITIVE_INFINITY, 1, 100, 10, 'runtime', issues)).toBe(10);
     expect(clampFiniteNumber(999, 1, 100, 10, 'cap', issues)).toBe(100);
-    expect(issues.length).toBe(3);
+    expect(issues.length).toBe(4);
   });
 
   it('sanitizes invalid order parameters without throwing', () => {
@@ -82,21 +83,22 @@ describe('validators', () => {
     expect(res.sanitized.materialAdjustments[0].availableQtyMultiplier).toBe(0);
   });
 
-  it('handles malformed dataset shapes and restores default shifts when empty', () => {
+  it('handles malformed dataset shapes, duplicate IDs, and restores default shifts when empty', () => {
     const malformed = {
       plantName: '',
-      orders: 'bad-orders' as unknown as PlantDataset['orders'],
-      machines: DEFAULT_PLANT_DATASET.machines,
+      orders: [DEFAULT_PLANT_DATASET.orders[0], DEFAULT_PLANT_DATASET.orders[0]],
+      machines: [DEFAULT_PLANT_DATASET.machines[0], DEFAULT_PLANT_DATASET.machines[0]],
       materials: DEFAULT_PLANT_DATASET.materials,
       shifts: [],
-    };
+    } as PlantDataset;
     const res = validatePlantDataset(malformed);
     expect(res.sanitized.plantName).toBe('Production Plant');
-    expect(res.sanitized.orders).toEqual([]);
+    expect(res.sanitized.orders).toHaveLength(1);
+    expect(res.sanitized.machines).toHaveLength(1);
     expect(res.sanitized.shifts.length).toBe(DEFAULT_PLANT_DATASET.shifts.length);
   });
 
-  it('recovers cleanly from corrupted localStorage and supports save/reset', () => {
+  it('recovers cleanly from corrupted, quota-exceeded, or blocked localStorage', () => {
     const store = new Map<string, string>();
     const mockStorage = {
       getItem: (k: string) => store.get(k) ?? null,
@@ -128,5 +130,18 @@ describe('validators', () => {
     const reset = resetScenarioStorage();
     expect(reset.scenario.heuristic).toBe('EDD');
     expect(store.has('prod_conflict_resolver_v1')).toBe(false);
+
+    // Simulate quota exceeded / SecurityError when accessing localStorage
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        get localStorage() {
+          throw new Error('SecurityError: storage blocked');
+        },
+      },
+      configurable: true,
+    });
+    expect(loadScenarioFromStorage().dataset.orders).toHaveLength(DEFAULT_PLANT_DATASET.orders.length);
+    expect(saveScenarioToStorage({ dataset: DEFAULT_PLANT_DATASET, scenario: DEFAULT_SIMULATION_SCENARIO })).toBe(false);
+    expect(resetScenarioStorage().scenario.heuristic).toBe('EDD');
   });
 });

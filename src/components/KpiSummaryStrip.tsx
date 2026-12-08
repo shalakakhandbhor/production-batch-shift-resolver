@@ -4,6 +4,7 @@ import type { MachineUtilizationMetric, MaterialLedgerSummary, ScheduleSummaryMe
 interface KpiSummaryStripProps {
   summary: ScheduleSummaryMetrics;
   baselineSummary: ScheduleSummaryMetrics;
+  baselineBottleneckMachineName: string | null;
   hasCustomChanges: boolean;
   machineMetrics: MachineUtilizationMetric[];
   materialSummaries: MaterialLedgerSummary[];
@@ -25,6 +26,7 @@ function formatDelta(delta: number, unit: string, lowerIsBetter = false): { text
 export function KpiSummaryStrip({
   summary,
   baselineSummary,
+  baselineBottleneckMachineName,
   hasCustomChanges,
   machineMetrics,
   materialSummaries,
@@ -53,6 +55,11 @@ export function KpiSummaryStrip({
   const latenessDelta = hasCustomChanges
     ? formatDelta(summary.totalLatenessHours - baselineSummary.totalLatenessHours, 'h', true)
     : null;
+
+  const bottleneckShifted =
+    hasCustomChanges &&
+    baselineBottleneckMachineName !== null &&
+    bottleneckMachine?.machineName !== baselineBottleneckMachineName;
 
   return (
     <section aria-label="Plant Schedule Summary" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
@@ -153,8 +160,13 @@ export function KpiSummaryStrip({
             ? `${bottleneckMachine.utilizationPct}% load · ${bottleneckMachine.lateOrderCount} late`
             : 'No active line load'}
         </p>
+        {bottleneckShifted && (
+          <p className="mt-1 truncate text-[11px] font-semibold text-[#7D2441]">
+            Shifted from {baselineBottleneckMachineName}
+          </p>
+        )}
         {bottleneckMaterial && (
-          <p className="mt-1 truncate text-[11px] font-semibold text-[#8A5006]">
+          <p className="mt-0.5 truncate text-[11px] font-semibold text-[#8A5006]">
             Material watch: {bottleneckMaterial.name}
           </p>
         )}

@@ -59,10 +59,7 @@ export function OrderImpactTable({
   });
 
   return (
-    <section
-      aria-labelledby="orders-table-heading"
-      className="surface-card rounded-2xl"
-    >
+    <section aria-labelledby="orders-table-heading" className="surface-card rounded-2xl">
       <div className="flex flex-col gap-3 border-b border-[#F6E9ED] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 id="orders-table-heading" className="text-base font-bold text-[#1F1D2B]">
@@ -115,7 +112,7 @@ export function OrderImpactTable({
             />
             <input
               type="search"
-              aria-label="Filter orders"
+              aria-label="Filter orders by code, product, or machine line"
               placeholder="Filter code, product, line..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -129,14 +126,14 @@ export function OrderImpactTable({
         <table className="w-full border-collapse text-left text-sm">
           <thead>
             <tr className="border-b border-[#EFE2E6] bg-[#FCF8F7] text-[11px] font-semibold tracking-wider text-[#6E5C6B] uppercase">
-              <th className="px-4 py-3">Order &amp; Product</th>
-              <th className="px-4 py-3">Priority / Qty</th>
-              <th className="px-4 py-3">Line &amp; Window</th>
-              <th className="px-4 py-3">Setup / Run</th>
-              <th className="px-4 py-3">Due / Slack</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Cascade &amp; Constraint Notes</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+              <th scope="col" className="px-4 py-3">Order &amp; Product</th>
+              <th scope="col" className="px-4 py-3">Priority / Qty</th>
+              <th scope="col" className="px-4 py-3">Line &amp; Window</th>
+              <th scope="col" className="px-4 py-3">Setup / Run</th>
+              <th scope="col" className="px-4 py-3">Due / Slack</th>
+              <th scope="col" className="px-4 py-3">Status</th>
+              <th scope="col" className="px-4 py-3">Cascade &amp; Constraint Notes</th>
+              <th scope="col" className="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#F6E9ED]">
@@ -164,7 +161,18 @@ export function OrderImpactTable({
                   >
                     <td className="px-4 py-3 align-top">
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono-data font-bold text-[#1F1D2B]">{order.orderCode}</span>
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          aria-label={`Highlight ${order.orderCode} on timeline`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectOrder(isSelected ? null : order.id);
+                          }}
+                          className="font-mono-data rounded-sm text-left font-bold text-[#1F1D2B] underline-offset-2 hover:underline"
+                        >
+                          {order.orderCode}
+                        </button>
                         {isRush && (
                           <span className="rounded-sm bg-[#BE185D] px-1.5 py-0.5 text-[10px] font-bold text-white uppercase">
                             Rush

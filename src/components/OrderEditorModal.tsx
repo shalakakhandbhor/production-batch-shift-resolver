@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, X } from 'lucide-react';
 import type { Machine, ProductionOrder, RawMaterial } from '../types/production';
 import { validateOrder } from '../engine/validators';
@@ -19,6 +19,7 @@ export function OrderEditorModal({
   onSave,
 }: OrderEditorModalProps) {
   const isEditing = initialOrder !== null;
+  const codeInputRef = useRef<HTMLInputElement | null>(null);
 
   const [orderCode, setOrderCode] = useState<string>(
     initialOrder?.orderCode ?? `WO-${Math.floor(2500 + Math.random() * 400)}`
@@ -44,6 +45,7 @@ export function OrderEditorModal({
   const [formErrors, setFormErrors] = useState<string[]>([]);
 
   useEffect(() => {
+    codeInputRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
@@ -73,18 +75,26 @@ export function OrderEditorModal({
 
     if (!orderCode.trim()) errors.push('Order code is required.');
     if (!productName.trim()) errors.push('Product name is required.');
-    if (!Number.isFinite(parsedBatch) || parsedBatch < 1) errors.push('Batch size must be at least 1.');
-    if (!Number.isFinite(parsedUnits) || parsedUnits < 1) errors.push('Units per batch must be at least 1.');
-    if (!Number.isFinite(parsedSetup) || parsedSetup < 0) errors.push('Setup minutes cannot be negative.');
-    if (!Number.isFinite(parsedRuntime) || parsedRuntime <= 0) {
-      errors.push('Runtime per unit must be greater than 0.');
+    if (!Number.isFinite(parsedBatch) || parsedBatch < 1 || parsedBatch > 500) {
+      errors.push('Batch size must be between 1 and 500.');
     }
-    if (!Number.isFinite(parsedDue) || parsedDue < 0.5) errors.push('Due hour must be at least 0.5h.');
+    if (!Number.isFinite(parsedUnits) || parsedUnits < 1 || parsedUnits > 10000) {
+      errors.push('Units per batch must be between 1 and 10,000.');
+    }
+    if (!Number.isFinite(parsedSetup) || parsedSetup < 0 || parsedSetup > 1440) {
+      errors.push('Setup minutes must be between 0 and 1,440.');
+    }
+    if (!Number.isFinite(parsedRuntime) || parsedRuntime < 0.05 || parsedRuntime > 600) {
+      errors.push('Runtime per unit must be between 0.05 and 600 minutes.');
+    }
+    if (!Number.isFinite(parsedDue) || parsedDue < 0.5 || parsedDue > 720) {
+      errors.push('Due hour must be between 0.5h and 720h.');
+    }
     if (!Number.isFinite(parsedPriority) || parsedPriority < 1 || parsedPriority > 5) {
       errors.push('Priority must be between 1 and 5.');
     }
-    if (!Number.isFinite(parsedMatQty) || parsedMatQty < 0) {
-      errors.push('Material quantity per unit cannot be negative.');
+    if (!Number.isFinite(parsedMatQty) || parsedMatQty < 0 || parsedMatQty > 10000) {
+      errors.push('Material quantity per unit must be between 0 and 10,000.');
     }
 
     if (errors.length > 0) {
@@ -134,7 +144,7 @@ export function OrderEditorModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#F0DDE3] bg-white p-6 shadow-xl"
+        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-[#F0DDE3] bg-white p-5 shadow-xl sm:p-6"
       >
         <div className="flex items-center justify-between border-b border-[#F6E9ED] pb-3">
           <h2 id="order-modal-title" className="font-editorial text-xl font-semibold text-[#1F1D2B]">
@@ -157,8 +167,10 @@ export function OrderEditorModal({
                 Order Code
               </label>
               <input
+                ref={codeInputRef}
                 id="ord-code"
                 type="text"
+                aria-invalid={orderCode.trim() === ''}
                 value={orderCode}
                 onChange={(e) => setOrderCode(e.target.value)}
                 className="font-mono-data mt-1 w-full rounded-lg border border-[#E0CFD5] px-3 py-1.5 text-sm text-[#1F1D2B]"
@@ -172,6 +184,7 @@ export function OrderEditorModal({
               <input
                 id="ord-product"
                 type="text"
+                aria-invalid={productName.trim() === ''}
                 value={productName}
                 onChange={(e) => setProductName(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-[#E0CFD5] px-3 py-1.5 text-sm text-[#1F1D2B]"
@@ -219,6 +232,7 @@ export function OrderEditorModal({
                 id="ord-batches"
                 type="number"
                 min={1}
+                max={500}
                 step={1}
                 value={batchSize}
                 onChange={(e) => setBatchSize(e.target.value)}
@@ -234,6 +248,7 @@ export function OrderEditorModal({
                 id="ord-units"
                 type="number"
                 min={1}
+                max={10000}
                 step={1}
                 value={unitsPerBatch}
                 onChange={(e) => setUnitsPerBatch(e.target.value)}
@@ -249,6 +264,7 @@ export function OrderEditorModal({
                 id="ord-due"
                 type="number"
                 min={0.5}
+                max={720}
                 step={0.5}
                 value={dueHour}
                 onChange={(e) => setDueHour(e.target.value)}
@@ -264,6 +280,7 @@ export function OrderEditorModal({
                 id="ord-setup"
                 type="number"
                 min={0}
+                max={1440}
                 step={5}
                 value={setupMinutes}
                 onChange={(e) => setSetupMinutes(e.target.value)}
@@ -278,7 +295,8 @@ export function OrderEditorModal({
               <input
                 id="ord-runtime"
                 type="number"
-                min={0.1}
+                min={0.05}
+                max={600}
                 step={0.1}
                 value={runtimePerUnit}
                 onChange={(e) => setRuntimePerUnit(e.target.value)}
@@ -314,6 +332,7 @@ export function OrderEditorModal({
                 id="ord-mat-qty"
                 type="number"
                 min={0}
+                max={10000}
                 step={0.1}
                 value={materialQtyPerUnit}
                 onChange={(e) => setMaterialQtyPerUnit(e.target.value)}
@@ -333,6 +352,7 @@ export function OrderEditorModal({
                   <button
                     key={m.id}
                     type="button"
+                    aria-pressed={checked}
                     onClick={() => toggleMachine(m.id)}
                     className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
                       checked
