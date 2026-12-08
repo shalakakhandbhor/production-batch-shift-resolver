@@ -63,6 +63,10 @@ The **Multi-Constraint Production Batch & Shift Conflict Resolver** provides a h
 ## 7. Local Setup, Build & Deployment
 
 ```bash
+# Clone repository
+git clone https://github.com/shalakakhandbhor/production-batch-shift-resolver.git
+cd production-batch-shift-resolver
+
 # Install dependencies
 npm install
 
