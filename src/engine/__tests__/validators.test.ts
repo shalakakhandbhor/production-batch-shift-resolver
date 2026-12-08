@@ -120,6 +120,15 @@ describe('validators', () => {
     store.set('prod_conflict_resolver_v1', JSON.stringify({ dataset: { orders: 'corrupt' }, scenario: {} }));
     expect(loadScenarioFromStorage().dataset.machines).toHaveLength(DEFAULT_PLANT_DATASET.machines.length);
 
+    store.set(
+      'prod_conflict_resolver_v1',
+      '{"__proto__":{"polluted":true},"dataset":{"orders":[],"machines":[],"materials":[],"shifts":[]},"scenario":{}}'
+    );
+    expect(loadScenarioFromStorage().dataset.orders).toHaveLength(DEFAULT_PLANT_DATASET.orders.length);
+
+    store.set('prod_conflict_resolver_v1', 'x'.repeat(300_000));
+    expect(loadScenarioFromStorage().dataset.orders).toHaveLength(DEFAULT_PLANT_DATASET.orders.length);
+
     const saved = saveScenarioToStorage({
       dataset: DEFAULT_PLANT_DATASET,
       scenario: { ...DEFAULT_SIMULATION_SCENARIO, heuristic: 'SETUP_MIN' },

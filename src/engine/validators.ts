@@ -12,6 +12,7 @@ import type {
   ValidationResult,
 } from '../types/production';
 import { DEFAULT_PLANT_DATASET, DEFAULT_SIMULATION_SCENARIO } from '../data/sampleDataset';
+import { hasUnsafePrototypeKeys, MAX_STORAGE_BYTES, sanitizeSafeText } from '../utils/security';
 
 const STORAGE_KEY = 'prod_conflict_resolver_v1';
 const VALID_HEURISTICS: readonly SchedulingHeuristic[] = ['EDD', 'CR_SLACK', 'SETUP_MIN'];
@@ -20,16 +21,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function asString(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value.trim() : fallback;
-}
-
 function asNumber(value: unknown): number {
   return typeof value === 'number' ? value : Number.NaN;
 }
 
 function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
+}
+
+function splitIssues<T>(issues: ValidationIssue[], sanitized: T): ValidationResult<T> {
+  return {
+    valid: issues.every((i) => i.severity !== 'error'),
+    errors: issues.filter((i) => i.severity === 'error'),
+    warnings: issues.filter((i) => i.severity === 'warning'),
+    sanitized,
+  };
 }
 
 /**
@@ -71,22 +77,91 @@ export function clampFiniteNumber(
   return value;
 }
 
+function sanitizeMaterialRequirements(
+  rawRequirements: unknown,
+  knownMaterialIds: Set<string>,
+  prefix: string,
+  issues: ValidationIssue[]
+): ProductionOrder['materialRequirements'] {
+  return asArray<ProductionOrder['materialRequirements'][number]>(rawRequirements)
+    .filter((req) => isRecord(req))
+    .filter((req) => {
+      const matId = sanitizeSafeText(req.materialId, '', 64);
+      if (!knownMaterialIds.has(matId)) {
+        issues.push({
+          field: `${prefix} materials`,
+          message: `Unknown material "${matId || 'unspecified'}" removed.`,
+          severity: 'warning',
+        });
+        return false;
+      }
+      return true;
+    })
+    .map((req) => ({
+      materialId: sanitizeSafeText(req.materialId, '', 64),
+      qtyPerUnit: clampFiniteNumber(
+        asNumber(req.qtyPerUnit),
+        0,
+        10000,
+        0,
+        `${prefix} material qty/unit`,
+        issues
+      ),
+    }))
+    .filter((req) => req.qtyPerUnit > 0);
+}
+
+function sanitizeCompatibleMachines(
+  rawMachineList: unknown,
+  knownMachineIds: Set<string>,
+  prefix: string,
+  issues: ValidationIssue[]
+): string[] | undefined {
+  if (!Array.isArray(rawMachineList)) return undefined;
+
+  const rawMachineIds = rawMachineList
+    .filter((mId): mId is string => typeof mId === 'string')
+    .map((mId) => sanitizeSafeText(mId, '', 64))
+    .filter(Boolean);
+
+  const validIds = rawMachineIds.filter((mId) => {
+    if (!knownMachineIds.has(mId)) {
+      issues.push({
+        field: `${prefix} machines`,
+        message: `Unknown machine "${mId}" ignored.`,
+        severity: 'warning',
+      });
+      return false;
+    }
+    return true;
+  });
+
+  if (rawMachineIds.length > 0 && validIds.length === 0) {
+    issues.push({
+      field: `${prefix} machines`,
+      message: 'No valid compatible machines selected; allowed across all plant lines.',
+      severity: 'error',
+    });
+  }
+
+  return validIds.length > 0 ? validIds : undefined;
+}
+
 export function validateOrder(
   order: ProductionOrder,
   knownMaterialIds: Set<string>,
   knownMachineIds: Set<string>
 ): ValidationResult<ProductionOrder> {
   const issues: ValidationIssue[] = [];
-  const rawId = asString(order.id);
-  const rawCode = asString(order.orderCode);
-  const rawProduct = asString(order.productName);
-  const rawFamily = asString(order.productFamily);
+  const rawId = sanitizeSafeText(order.id, '', 64);
+  const rawCode = sanitizeSafeText(order.orderCode, '', 48);
+  const rawProduct = sanitizeSafeText(order.productName, '', 96);
   const prefix = `Order ${rawCode || rawId || 'New'}`;
 
   const id = rawId || `ORD-${Date.now()}`;
   const orderCode = rawCode || id;
   const productName = rawProduct || 'Unnamed Product';
-  const productFamily = rawFamily || productName;
+  const productFamily = sanitizeSafeText(order.productFamily, productName, 64);
 
   if (!rawCode) {
     issues.push({ field: `${prefix} code`, message: 'Order code is required.', severity: 'error' });
@@ -118,93 +193,43 @@ export function validateOrder(
     issues
   );
   const dueHour = clampFiniteNumber(asNumber(order.dueHour), 0.5, 720, 8, `${prefix} due hour`, issues);
-  const rawPriority = Math.round(
+  const priority = Math.round(
     clampFiniteNumber(asNumber(order.priority), 1, 5, 3, `${prefix} priority`, issues)
-  );
-  const priority = rawPriority as 1 | 2 | 3 | 4 | 5;
+  ) as 1 | 2 | 3 | 4 | 5;
 
-  const validMaterials = asArray<ProductionOrder['materialRequirements'][number]>(order.materialRequirements)
-    .filter((req) => isRecord(req))
-    .filter((req) => {
-      const matId = asString(req.materialId);
-      if (!knownMaterialIds.has(matId)) {
-        issues.push({
-          field: `${prefix} materials`,
-          message: `Unknown material "${matId || 'unspecified'}" removed.`,
-          severity: 'warning',
-        });
-        return false;
-      }
-      return true;
-    })
-    .map((req) => ({
-      materialId: asString(req.materialId),
-      qtyPerUnit: clampFiniteNumber(
-        asNumber(req.qtyPerUnit),
-        0,
-        10000,
-        0,
-        `${prefix} material qty/unit`,
-        issues
-      ),
-    }))
-    .filter((req) => req.qtyPerUnit > 0);
-
-  const rawMachineIds = Array.isArray(order.compatibleMachineIds)
-    ? order.compatibleMachineIds.filter((mId): mId is string => typeof mId === 'string')
-    : undefined;
-
-  const compatibleMachineIds = rawMachineIds
-    ? rawMachineIds.filter((mId) => {
-        if (!knownMachineIds.has(mId)) {
-          issues.push({
-            field: `${prefix} machines`,
-            message: `Unknown machine "${mId}" ignored.`,
-            severity: 'warning',
-          });
-          return false;
-        }
-        return true;
-      })
-    : undefined;
-
-  if (rawMachineIds && rawMachineIds.length > 0 && compatibleMachineIds?.length === 0) {
-    issues.push({
-      field: `${prefix} machines`,
-      message: 'No valid compatible machines selected; allowed across all plant lines.',
-      severity: 'error',
-    });
-  }
-
-  return {
-    valid: issues.every((i) => i.severity !== 'error'),
-    errors: issues.filter((i) => i.severity === 'error'),
-    warnings: issues.filter((i) => i.severity === 'warning'),
-    sanitized: {
-      id,
-      orderCode,
-      productName,
-      productFamily,
-      batchSize,
-      unitsPerBatch,
-      setupMinutes,
-      runtimeMinutesPerUnit,
-      dueHour,
-      priority,
-      materialRequirements: validMaterials,
-      compatibleMachineIds:
-        compatibleMachineIds && compatibleMachineIds.length > 0 ? compatibleMachineIds : undefined,
-    },
-  };
+  return splitIssues(issues, {
+    id,
+    orderCode,
+    productName,
+    productFamily,
+    batchSize,
+    unitsPerBatch,
+    setupMinutes,
+    runtimeMinutesPerUnit,
+    dueHour,
+    priority,
+    materialRequirements: sanitizeMaterialRequirements(
+      order.materialRequirements,
+      knownMaterialIds,
+      prefix,
+      issues
+    ),
+    compatibleMachineIds: sanitizeCompatibleMachines(
+      order.compatibleMachineIds,
+      knownMachineIds,
+      prefix,
+      issues
+    ),
+  });
 }
 
 export function validateMachine(machine: Machine): ValidationResult<Machine> {
   const issues: ValidationIssue[] = [];
-  const rawName = asString(machine.name);
-  const rawId = asString(machine.id);
+  const rawName = sanitizeSafeText(machine.name, '', 80);
+  const rawId = sanitizeSafeText(machine.id, '', 64);
   const prefix = `Machine ${rawName || rawId || 'Line'}`;
 
-  const sanitized: Machine = {
+  return splitIssues(issues, {
     id: rawId || `M-${Date.now()}`,
     name: rawName || 'Unnamed Line',
     capacityFactor: clampFiniteNumber(
@@ -232,26 +257,19 @@ export function validateMachine(machine: Machine): ValidationResult<Machine> {
       `${prefix} start hour`,
       issues
     ),
-  };
-
-  return {
-    valid: issues.every((i) => i.severity !== 'error'),
-    errors: issues.filter((i) => i.severity === 'error'),
-    warnings: issues.filter((i) => i.severity === 'warning'),
-    sanitized,
-  };
+  });
 }
 
 export function validateMaterial(material: RawMaterial): ValidationResult<RawMaterial> {
   const issues: ValidationIssue[] = [];
-  const rawName = asString(material.name);
-  const rawId = asString(material.id);
+  const rawName = sanitizeSafeText(material.name, '', 80);
+  const rawId = sanitizeSafeText(material.id, '', 64);
   const prefix = `Material ${rawName || rawId || 'Item'}`;
 
-  const sanitized: RawMaterial = {
+  return splitIssues(issues, {
     id: rawId || `MAT-${Date.now()}`,
     name: rawName || 'Unnamed Material',
-    unit: asString(material.unit) || 'units',
+    unit: sanitizeSafeText(material.unit, 'units', 24),
     availableQty: clampFiniteNumber(
       asNumber(material.availableQty),
       0,
@@ -284,14 +302,7 @@ export function validateMaterial(material: RawMaterial): ValidationResult<RawMat
       `${prefix} restock ETA`,
       issues
     ),
-  };
-
-  return {
-    valid: issues.every((i) => i.severity !== 'error'),
-    errors: issues.filter((i) => i.severity === 'error'),
-    warnings: issues.filter((i) => i.severity === 'warning'),
-    sanitized,
-  };
+  });
 }
 
 export function validateShifts(shifts: ShiftDefinition[]): ValidationResult<ShiftDefinition[]> {
@@ -304,18 +315,13 @@ export function validateShifts(shifts: ShiftDefinition[]): ValidationResult<Shif
       message: 'At least one shift window is required; restored default shift calendar.',
       severity: 'error',
     });
-    return {
-      valid: false,
-      errors: issues,
-      warnings: [],
-      sanitized: DEFAULT_PLANT_DATASET.shifts,
-    };
+    return splitIssues(issues, DEFAULT_PLANT_DATASET.shifts);
   }
 
   const sorted = safeShifts
     .map((s, idx) => ({
       shiftIndex: Math.max(1, Math.round(Number.isFinite(s.shiftIndex) ? s.shiftIndex : idx + 1)),
-      name: asString(s.name) || `Shift ${idx + 1}`,
+      name: sanitizeSafeText(s.name, `Shift ${idx + 1}`, 64),
       windowStartHour: clampFiniteNumber(
         asNumber(s.windowStartHour),
         0,
@@ -355,40 +361,41 @@ export function validateShifts(shifts: ShiftDefinition[]): ValidationResult<Shif
     }
   }
 
-  return {
-    valid: issues.every((i) => i.severity !== 'error'),
-    errors: issues.filter((i) => i.severity === 'error'),
-    warnings: issues.filter((i) => i.severity === 'warning'),
-    sanitized: sorted,
-  };
+  return splitIssues(issues, sorted);
+}
+
+function collectUniqueValidated<T extends { id: string }>(
+  items: unknown,
+  validator: (item: T) => ValidationResult<T>,
+  issues: ValidationIssue[]
+): { list: T[]; seenIds: Set<string> } {
+  const list: T[] = [];
+  const seenIds = new Set<string>();
+  for (const item of asArray<T>(items)) {
+    if (!isRecord(item)) continue;
+    const res = validator(item as T);
+    issues.push(...res.errors, ...res.warnings);
+    if (!seenIds.has(res.sanitized.id)) {
+      seenIds.add(res.sanitized.id);
+      list.push(res.sanitized);
+    }
+  }
+  return { list, seenIds };
 }
 
 export function validatePlantDataset(dataset: PlantDataset): ValidationResult<PlantDataset> {
   const allIssues: ValidationIssue[] = [];
 
-  const materials: RawMaterial[] = [];
-  const seenMaterialIds = new Set<string>();
-  for (const mat of asArray<RawMaterial>(dataset.materials)) {
-    if (!isRecord(mat)) continue;
-    const res = validateMaterial(mat);
-    allIssues.push(...res.errors, ...res.warnings);
-    if (!seenMaterialIds.has(res.sanitized.id)) {
-      seenMaterialIds.add(res.sanitized.id);
-      materials.push(res.sanitized);
-    }
-  }
-
-  const machines: Machine[] = [];
-  const seenMachineIds = new Set<string>();
-  for (const mac of asArray<Machine>(dataset.machines)) {
-    if (!isRecord(mac)) continue;
-    const res = validateMachine(mac);
-    allIssues.push(...res.errors, ...res.warnings);
-    if (!seenMachineIds.has(res.sanitized.id)) {
-      seenMachineIds.add(res.sanitized.id);
-      machines.push(res.sanitized);
-    }
-  }
+  const { list: materials, seenIds: seenMaterialIds } = collectUniqueValidated<RawMaterial>(
+    dataset.materials,
+    validateMaterial,
+    allIssues
+  );
+  const { list: machines, seenIds: seenMachineIds } = collectUniqueValidated<Machine>(
+    dataset.machines,
+    validateMachine,
+    allIssues
+  );
 
   if (machines.length === 0) {
     allIssues.push({
@@ -401,30 +408,19 @@ export function validatePlantDataset(dataset: PlantDataset): ValidationResult<Pl
   const shiftResult = validateShifts(dataset.shifts);
   allIssues.push(...shiftResult.errors, ...shiftResult.warnings);
 
-  const orders: ProductionOrder[] = [];
-  const seenOrderIds = new Set<string>();
-  for (const ord of asArray<ProductionOrder>(dataset.orders)) {
-    if (!isRecord(ord)) continue;
-    const res = validateOrder(ord, seenMaterialIds, seenMachineIds);
-    allIssues.push(...res.errors, ...res.warnings);
-    if (!seenOrderIds.has(res.sanitized.id)) {
-      seenOrderIds.add(res.sanitized.id);
-      orders.push(res.sanitized);
-    }
-  }
+  const { list: orders } = collectUniqueValidated<ProductionOrder>(
+    dataset.orders,
+    (ord) => validateOrder(ord, seenMaterialIds, seenMachineIds),
+    allIssues
+  );
 
-  return {
-    valid: allIssues.every((i) => i.severity !== 'error'),
-    errors: allIssues.filter((i) => i.severity === 'error'),
-    warnings: allIssues.filter((i) => i.severity === 'warning'),
-    sanitized: {
-      plantName: asString(dataset.plantName) || 'Production Plant',
-      orders,
-      machines,
-      materials,
-      shifts: shiftResult.sanitized,
-    },
-  };
+  return splitIssues(allIssues, {
+    plantName: sanitizeSafeText(dataset.plantName, 'Production Plant', 96),
+    orders,
+    machines,
+    materials,
+    shifts: shiftResult.sanitized,
+  });
 }
 
 export function validateScenario(
@@ -460,7 +456,7 @@ export function validateScenario(
   const machineDowntimes: MachineDowntimeWindow[] = [];
   for (const dt of asArray<MachineDowntimeWindow>(scenario.machineDowntimes)) {
     if (!isRecord(dt)) continue;
-    const targetMachineId = asString(dt.machineId);
+    const targetMachineId = sanitizeSafeText(dt.machineId, '', 64);
     if (!machineIds.has(targetMachineId)) continue;
     const startHour = clampFiniteNumber(asNumber(dt.startHour), 0, 720, 0, 'Downtime start hour', issues);
     const rawEnd = asNumber(dt.endHour);
@@ -480,18 +476,18 @@ export function validateScenario(
       issues
     );
     machineDowntimes.push({
-      id: asString(dt.id) || `DT-${machineDowntimes.length + 1}`,
+      id: sanitizeSafeText(dt.id, `DT-${machineDowntimes.length + 1}`, 64),
       machineId: targetMachineId,
       startHour,
       endHour: Math.max(startHour + 0.5, endHour),
-      reason: asString(dt.reason) || 'Unplanned Maintenance',
+      reason: sanitizeSafeText(dt.reason, 'Unplanned Maintenance', 100),
     });
   }
 
   const materialAdjustments: MaterialAdjustment[] = [];
   for (const adj of asArray<MaterialAdjustment>(scenario.materialAdjustments)) {
     if (!isRecord(adj)) continue;
-    const targetMaterialId = asString(adj.materialId);
+    const targetMaterialId = sanitizeSafeText(adj.materialId, '', 64);
     if (!materialIds.has(targetMaterialId)) continue;
     materialAdjustments.push({
       materialId: targetMaterialId,
@@ -518,19 +514,14 @@ export function validateScenario(
     }
   }
 
-  return {
-    valid: issues.every((i) => i.severity !== 'error'),
-    errors: issues.filter((i) => i.severity === 'error'),
-    warnings: issues.filter((i) => i.severity === 'warning'),
-    sanitized: {
-      heuristic,
-      shiftHoursOverride,
-      maxOvertimeHoursOverride,
-      machineDowntimes,
-      materialAdjustments,
-      injectedUrgentOrders,
-    },
-  };
+  return splitIssues(issues, {
+    heuristic,
+    shiftHoursOverride,
+    maxOvertimeHoursOverride,
+    machineDowntimes,
+    materialAdjustments,
+    injectedUrgentOrders,
+  });
 }
 
 export interface PersistedWorkspaceState {
@@ -538,22 +529,32 @@ export interface PersistedWorkspaceState {
   scenario: SimulationScenario;
 }
 
+const DEFAULT_WORKSPACE: PersistedWorkspaceState = {
+  dataset: DEFAULT_PLANT_DATASET,
+  scenario: DEFAULT_SIMULATION_SCENARIO,
+};
+
 /**
- * Loads persisted plant and scenario state from localStorage with strict schema verification
- * and safe fallback to the default plant dataset if missing or corrupted.
+ * Loads persisted plant and scenario state from localStorage with strict schema verification,
+ * prototype-pollution guards, payload size caps, and safe fallback to the default plant dataset.
  */
 export function loadScenarioFromStorage(): PersistedWorkspaceState {
   try {
     if (typeof window === 'undefined' || !window.localStorage) {
-      return { dataset: DEFAULT_PLANT_DATASET, scenario: DEFAULT_SIMULATION_SCENARIO };
+      return DEFAULT_WORKSPACE;
     }
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      return { dataset: DEFAULT_PLANT_DATASET, scenario: DEFAULT_SIMULATION_SCENARIO };
+    if (!raw || raw.length > MAX_STORAGE_BYTES) {
+      return DEFAULT_WORKSPACE;
     }
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || !isRecord(parsed.dataset) || !isRecord(parsed.scenario)) {
-      return { dataset: DEFAULT_PLANT_DATASET, scenario: DEFAULT_SIMULATION_SCENARIO };
+    if (
+      !isRecord(parsed) ||
+      hasUnsafePrototypeKeys(parsed) ||
+      !isRecord(parsed.dataset) ||
+      !isRecord(parsed.scenario)
+    ) {
+      return DEFAULT_WORKSPACE;
     }
 
     const rawDataset = parsed.dataset;
@@ -564,12 +565,12 @@ export function loadScenarioFromStorage(): PersistedWorkspaceState {
       !Array.isArray(rawDataset.materials) ||
       !Array.isArray(rawDataset.shifts)
     ) {
-      return { dataset: DEFAULT_PLANT_DATASET, scenario: DEFAULT_SIMULATION_SCENARIO };
+      return DEFAULT_WORKSPACE;
     }
 
     const cleanDataset = validatePlantDataset(rawDataset as unknown as PlantDataset).sanitized;
     if (cleanDataset.machines.length === 0) {
-      return { dataset: DEFAULT_PLANT_DATASET, scenario: DEFAULT_SIMULATION_SCENARIO };
+      return DEFAULT_WORKSPACE;
     }
     const cleanScenario = validateScenario(
       parsed.scenario as unknown as SimulationScenario,
@@ -577,14 +578,16 @@ export function loadScenarioFromStorage(): PersistedWorkspaceState {
     ).sanitized;
     return { dataset: cleanDataset, scenario: cleanScenario };
   } catch {
-    return { dataset: DEFAULT_PLANT_DATASET, scenario: DEFAULT_SIMULATION_SCENARIO };
+    return DEFAULT_WORKSPACE;
   }
 }
 
 export function saveScenarioToStorage(state: PersistedWorkspaceState): boolean {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return false;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const serialized = JSON.stringify(state);
+    if (serialized.length > MAX_STORAGE_BYTES) return false;
+    window.localStorage.setItem(STORAGE_KEY, serialized);
     return true;
   } catch {
     return false;
@@ -599,5 +602,5 @@ export function resetScenarioStorage(): PersistedWorkspaceState {
   } catch {
     // Safe no-op in restricted browser contexts
   }
-  return { dataset: DEFAULT_PLANT_DATASET, scenario: DEFAULT_SIMULATION_SCENARIO };
+  return DEFAULT_WORKSPACE;
 }

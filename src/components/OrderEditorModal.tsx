@@ -2,6 +2,90 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, X } from 'lucide-react';
 import type { Machine, ProductionOrder, RawMaterial } from '../types/production';
 import { validateOrder } from '../engine/validators';
+import { sanitizeSafeText } from '../utils/security';
+
+interface OrderFormDraft {
+  initialId?: string;
+  orderCode: string;
+  productName: string;
+  productFamily: string;
+  batchSize: string;
+  unitsPerBatch: string;
+  setupMinutes: string;
+  runtimePerUnit: string;
+  dueHour: string;
+  priority: string;
+  primaryMaterialId: string;
+  materialQtyPerUnit: string;
+  selectedMachines: string[];
+}
+
+function checkNumericRange(
+  raw: string,
+  min: number,
+  max: number,
+  message: string,
+  errors: string[]
+): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < min || num > max) {
+    errors.push(message);
+  }
+  return num;
+}
+
+function buildOrderFromDraft(
+  draft: OrderFormDraft,
+  materials: RawMaterial[],
+  machines: Machine[]
+): { errors: string[]; sanitized?: ProductionOrder } {
+  const errors: string[] = [];
+  const cleanCode = sanitizeSafeText(draft.orderCode, '', 48);
+  const cleanProduct = sanitizeSafeText(draft.productName, '', 96);
+  const cleanFamily = sanitizeSafeText(draft.productFamily, cleanProduct, 64);
+
+  if (!cleanCode) errors.push('Order code is required.');
+  if (!cleanProduct) errors.push('Product name is required.');
+
+  const parsedBatch = checkNumericRange(draft.batchSize, 1, 500, 'Batch size must be between 1 and 500.', errors);
+  const parsedUnits = checkNumericRange(draft.unitsPerBatch, 1, 10000, 'Units per batch must be between 1 and 10,000.', errors);
+  const parsedSetup = checkNumericRange(draft.setupMinutes, 0, 1440, 'Setup minutes must be between 0 and 1,440.', errors);
+  const parsedRuntime = checkNumericRange(draft.runtimePerUnit, 0.05, 600, 'Runtime per unit must be between 0.05 and 600 minutes.', errors);
+  const parsedDue = checkNumericRange(draft.dueHour, 0.5, 720, 'Due hour must be between 0.5h and 720h.', errors);
+  const parsedPriority = checkNumericRange(draft.priority, 1, 5, 'Priority must be between 1 and 5.', errors);
+  const parsedMatQty = checkNumericRange(draft.materialQtyPerUnit, 0, 10000, 'Material quantity per unit must be between 0 and 10,000.', errors);
+
+  if (errors.length > 0) return { errors };
+
+  const candidate: ProductionOrder = {
+    id: draft.initialId ?? `ORD-${Date.now()}`,
+    orderCode: cleanCode,
+    productName: cleanProduct,
+    productFamily: cleanFamily || cleanProduct,
+    batchSize: Math.round(parsedBatch),
+    unitsPerBatch: Math.round(parsedUnits),
+    setupMinutes: parsedSetup,
+    runtimeMinutesPerUnit: parsedRuntime,
+    dueHour: parsedDue,
+    priority: Math.round(parsedPriority) as 1 | 2 | 3 | 4 | 5,
+    materialRequirements:
+      draft.primaryMaterialId && parsedMatQty > 0
+        ? [{ materialId: draft.primaryMaterialId, qtyPerUnit: parsedMatQty }]
+        : [],
+    compatibleMachineIds: draft.selectedMachines.length > 0 ? draft.selectedMachines : undefined,
+  };
+
+  const validation = validateOrder(
+    candidate,
+    new Set(materials.map((m) => m.id)),
+    new Set(machines.map((m) => m.id))
+  );
+
+  if (!validation.valid) {
+    return { errors: validation.errors.map((err) => err.message) };
+  }
+  return { errors: [], sanitized: validation.sanitized };
+}
 
 interface OrderEditorModalProps {
   initialOrder: ProductionOrder | null;
@@ -63,75 +147,30 @@ export function OrderEditorModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const errors: string[] = [];
-
-    const parsedBatch = Number(batchSize);
-    const parsedUnits = Number(unitsPerBatch);
-    const parsedSetup = Number(setupMinutes);
-    const parsedRuntime = Number(runtimePerUnit);
-    const parsedDue = Number(dueHour);
-    const parsedPriority = Number(priority);
-    const parsedMatQty = Number(materialQtyPerUnit);
-
-    if (!orderCode.trim()) errors.push('Order code is required.');
-    if (!productName.trim()) errors.push('Product name is required.');
-    if (!Number.isFinite(parsedBatch) || parsedBatch < 1 || parsedBatch > 500) {
-      errors.push('Batch size must be between 1 and 500.');
-    }
-    if (!Number.isFinite(parsedUnits) || parsedUnits < 1 || parsedUnits > 10000) {
-      errors.push('Units per batch must be between 1 and 10,000.');
-    }
-    if (!Number.isFinite(parsedSetup) || parsedSetup < 0 || parsedSetup > 1440) {
-      errors.push('Setup minutes must be between 0 and 1,440.');
-    }
-    if (!Number.isFinite(parsedRuntime) || parsedRuntime < 0.05 || parsedRuntime > 600) {
-      errors.push('Runtime per unit must be between 0.05 and 600 minutes.');
-    }
-    if (!Number.isFinite(parsedDue) || parsedDue < 0.5 || parsedDue > 720) {
-      errors.push('Due hour must be between 0.5h and 720h.');
-    }
-    if (!Number.isFinite(parsedPriority) || parsedPriority < 1 || parsedPriority > 5) {
-      errors.push('Priority must be between 1 and 5.');
-    }
-    if (!Number.isFinite(parsedMatQty) || parsedMatQty < 0 || parsedMatQty > 10000) {
-      errors.push('Material quantity per unit must be between 0 and 10,000.');
-    }
-
-    if (errors.length > 0) {
-      setFormErrors(errors);
-      return;
-    }
-
-    const candidate: ProductionOrder = {
-      id: initialOrder?.id ?? `ORD-${Date.now()}`,
-      orderCode: orderCode.trim(),
-      productName: productName.trim(),
-      productFamily: productFamily.trim() || productName.trim(),
-      batchSize: Math.round(parsedBatch),
-      unitsPerBatch: Math.round(parsedUnits),
-      setupMinutes: parsedSetup,
-      runtimeMinutesPerUnit: parsedRuntime,
-      dueHour: parsedDue,
-      priority: Math.round(parsedPriority) as 1 | 2 | 3 | 4 | 5,
-      materialRequirements:
-        primaryMaterialId && parsedMatQty > 0
-          ? [{ materialId: primaryMaterialId, qtyPerUnit: parsedMatQty }]
-          : [],
-      compatibleMachineIds: selectedMachines.length > 0 ? selectedMachines : undefined,
-    };
-
-    const validation = validateOrder(
-      candidate,
-      new Set(materials.map((m) => m.id)),
-      new Set(machines.map((m) => m.id))
+    const result = buildOrderFromDraft(
+      {
+        initialId: initialOrder?.id,
+        orderCode,
+        productName,
+        productFamily,
+        batchSize,
+        unitsPerBatch,
+        setupMinutes,
+        runtimePerUnit,
+        dueHour,
+        priority,
+        primaryMaterialId,
+        materialQtyPerUnit,
+        selectedMachines,
+      },
+      materials,
+      machines
     );
-
-    if (!validation.valid) {
-      setFormErrors(validation.errors.map((err) => err.message));
+    if (result.errors.length > 0 || !result.sanitized) {
+      setFormErrors(result.errors);
       return;
     }
-
-    onSave(validation.sanitized, asRush);
+    onSave(result.sanitized, asRush);
   };
 
   return (

@@ -26,6 +26,62 @@ function buildUniqueOrderId(baseId: string, existingIds: Set<string>): string {
   return candidate;
 }
 
+function buildRushOrder(rushIndex: number): ProductionOrder {
+  return {
+    id: `RUSH-${Date.now()}-${rushIndex}`,
+    orderCode: `RUSH-90${rushIndex}`,
+    productName: 'Valve Housing V4',
+    productFamily: 'Valve-Series',
+    batchSize: 2,
+    unitsPerBatch: 30,
+    setupMinutes: 45,
+    runtimeMinutesPerUnit: 2.2,
+    dueHour: 8.5,
+    priority: 5,
+    materialRequirements: [
+      { materialId: 'MAT-ALU-6061', qtyPerUnit: 2.0 },
+      { materialId: 'MAT-SEAL-VITON', qtyPerUnit: 1.0 },
+    ],
+    compatibleMachineIds: ['M-CNC-01', 'M-CNC-02'],
+  };
+}
+
+function splitOrderInList(
+  orders: ProductionOrder[],
+  targetId: string,
+  allIds: Set<string>
+): ProductionOrder[] {
+  const idx = orders.findIndex((o) => o.id === targetId);
+  if (idx === -1) return orders;
+  const orig = orders[idx];
+  if (orig.batchSize <= 1) return orders;
+
+  const firstBatches = Math.ceil(orig.batchSize / 2);
+  const secondBatches = orig.batchSize - firstBatches;
+  const partA: ProductionOrder = {
+    ...orig,
+    orderCode: `${orig.orderCode}-A`,
+    batchSize: firstBatches,
+  };
+  const partB: ProductionOrder = {
+    ...orig,
+    id: buildUniqueOrderId(orig.id, allIds),
+    orderCode: `${orig.orderCode}-B`,
+    batchSize: secondBatches,
+    priority: Math.max(1, orig.priority - 1) as 1 | 2 | 3 | 4 | 5,
+    dueHour: orig.dueHour + 4,
+  };
+  return [...orders.slice(0, idx), partA, partB, ...orders.slice(idx + 1)];
+}
+
+function rerouteOrderInList(
+  orders: ProductionOrder[],
+  targetId: string,
+  machineId: string
+): ProductionOrder[] {
+  return orders.map((o) => (o.id === targetId ? { ...o, compatibleMachineIds: [machineId] } : o));
+}
+
 function formatImpactDeltaSuffix(
   before: ScheduleSimulationResult,
   after: ScheduleSimulationResult
@@ -130,24 +186,7 @@ export function useProductionWorkspace() {
   };
 
   const handleInjectRushPreset = () => {
-    const rushIndex = scenario.injectedUrgentOrders.length + 1;
-    const rushOrder: ProductionOrder = {
-      id: `RUSH-${Date.now()}-${rushIndex}`,
-      orderCode: `RUSH-90${rushIndex}`,
-      productName: 'Valve Housing V4',
-      productFamily: 'Valve-Series',
-      batchSize: 2,
-      unitsPerBatch: 30,
-      setupMinutes: 45,
-      runtimeMinutesPerUnit: 2.2,
-      dueHour: 8.5,
-      priority: 5,
-      materialRequirements: [
-        { materialId: 'MAT-ALU-6061', qtyPerUnit: 2.0 },
-        { materialId: 'MAT-SEAL-VITON', qtyPerUnit: 1.0 },
-      ],
-      compatibleMachineIds: ['M-CNC-01', 'M-CNC-02'],
-    };
+    const rushOrder = buildRushOrder(scenario.injectedUrgentOrders.length + 1);
     updateScenarioWithImpact(
       (prev) => ({
         ...prev,
@@ -183,10 +222,7 @@ export function useProductionWorkspace() {
       );
     } else {
       pendingNoticePrefixRef.current = `Added order ${savedOrder.orderCode}`;
-      setDataset((prev) => ({
-        ...prev,
-        orders: [...prev.orders, savedOrder],
-      }));
+      setDataset((prev) => ({ ...prev, orders: [...prev.orders, savedOrder] }));
     }
     setModalOpen(false);
     setEditingOrderId(null);
@@ -220,13 +256,9 @@ export function useProductionWorkspace() {
     }
 
     if (suggestion.actionType === 'ALLOW_OVERTIME') {
-      const currentOt = scenario.maxOvertimeHoursOverride ?? 2;
-      const nextOt = Math.min(12, currentOt + 1.5);
+      const nextOt = Math.min(12, (scenario.maxOvertimeHoursOverride ?? 2) + 1.5);
       updateScenarioWithImpact(
-        (prev) => ({
-          ...prev,
-          maxOvertimeHoursOverride: nextOt,
-        }),
+        (prev) => ({ ...prev, maxOvertimeHoursOverride: nextOt }),
         `Applied fix: raised max shift overtime cap to ${nextOt}h`
       );
       return;
@@ -256,17 +288,14 @@ export function useProductionWorkspace() {
     if (suggestion.actionType === 'REROUTE_MACHINE' && suggestion.targetOrderId && suggestion.targetMachineId) {
       const targetId = suggestion.targetOrderId;
       const machineId = suggestion.targetMachineId;
-      const updateList = (orders: ProductionOrder[]) =>
-        orders.map((o) => (o.id === targetId ? { ...o, compatibleMachineIds: [machineId] } : o));
-
       pendingNoticePrefixRef.current = `Applied fix: ${suggestion.title}`;
       if (injectedOrderIds.has(targetId)) {
         setScenario((prev) => ({
           ...prev,
-          injectedUrgentOrders: updateList(prev.injectedUrgentOrders),
+          injectedUrgentOrders: rerouteOrderInList(prev.injectedUrgentOrders, targetId, machineId),
         }));
       } else {
-        setDataset((prev) => ({ ...prev, orders: updateList(prev.orders) }));
+        setDataset((prev) => ({ ...prev, orders: rerouteOrderInList(prev.orders, targetId, machineId) }));
       }
       return;
     }
@@ -274,38 +303,14 @@ export function useProductionWorkspace() {
     if (suggestion.actionType === 'SPLIT_BATCH' && suggestion.targetOrderId) {
       const targetId = suggestion.targetOrderId;
       const allIds = new Set([...dataset.orders, ...scenario.injectedUrgentOrders].map((o) => o.id));
-      const splitInList = (orders: ProductionOrder[]): ProductionOrder[] => {
-        const idx = orders.findIndex((o) => o.id === targetId);
-        if (idx === -1) return orders;
-        const orig = orders[idx];
-        if (orig.batchSize <= 1) return orders;
-
-        const firstBatches = Math.ceil(orig.batchSize / 2);
-        const secondBatches = orig.batchSize - firstBatches;
-        const partA: ProductionOrder = {
-          ...orig,
-          orderCode: `${orig.orderCode}-A`,
-          batchSize: firstBatches,
-        };
-        const partB: ProductionOrder = {
-          ...orig,
-          id: buildUniqueOrderId(orig.id, allIds),
-          orderCode: `${orig.orderCode}-B`,
-          batchSize: secondBatches,
-          priority: Math.max(1, orig.priority - 1) as 1 | 2 | 3 | 4 | 5,
-          dueHour: orig.dueHour + 4,
-        };
-        return [...orders.slice(0, idx), partA, partB, ...orders.slice(idx + 1)];
-      };
-
       pendingNoticePrefixRef.current = `Applied fix: ${suggestion.title}`;
       if (injectedOrderIds.has(targetId)) {
         setScenario((prev) => ({
           ...prev,
-          injectedUrgentOrders: splitInList(prev.injectedUrgentOrders),
+          injectedUrgentOrders: splitOrderInList(prev.injectedUrgentOrders, targetId, allIds),
         }));
       } else {
-        setDataset((prev) => ({ ...prev, orders: splitInList(prev.orders) }));
+        setDataset((prev) => ({ ...prev, orders: splitOrderInList(prev.orders, targetId, allIds) }));
       }
     }
   };

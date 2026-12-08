@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
 import { useProductionWorkspace } from './hooks/useProductionWorkspace';
+import { sanitizeSafeUrl } from './utils/security';
 import { HeaderBar } from './components/HeaderBar';
 import { KpiSummaryStrip } from './components/KpiSummaryStrip';
 import { WhatIfControlPanel } from './components/WhatIfControlPanel';
@@ -41,6 +42,8 @@ export default function App() {
     baselineSimulation.machineMetrics.find(
       (m) => m.machineId === baselineSimulation.bottleneckMachineId
     )?.machineName ?? null;
+
+  const safeRepoUrl = sanitizeSafeUrl('https://github.com/shalakakhandbhor/production-batch-shift-resolver');
 
   return (
     <div className="min-h-screen bg-[#FFFBF8] text-[#1F1D2B]">
@@ -185,7 +188,19 @@ export default function App() {
       <footer className="border-t border-[#F0DDE3] bg-white/80">
         <div className="mx-auto flex max-w-7xl flex-col gap-1 px-4 py-4 text-xs text-[#6E5C6B] sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <span>{dataset.plantName} &middot; Deterministic Multi-Constraint Shift &amp; Batch Planner</span>
-          <span>Changes save automatically in local browser storage.</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span>Changes save automatically in local browser storage.</span>
+            {safeRepoUrl && (
+              <a
+                href={safeRepoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-[#7D2441] underline underline-offset-2 hover:text-[#1F1D2B]"
+              >
+                Source Repository
+              </a>
+            )}
+          </div>
         </div>
       </footer>
 

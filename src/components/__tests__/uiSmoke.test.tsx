@@ -88,5 +88,9 @@ describe('UI component smoke tests', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset to Default' }));
     expect(screen.getByText('62.5%')).toBeTruthy();
     expect(screen.getByText(/Restored default plant dataset/)).toBeTruthy();
+
+    const repoLink = screen.getByRole('link', { name: 'Source Repository' });
+    expect(repoLink.getAttribute('target')).toBe('_blank');
+    expect(repoLink.getAttribute('rel')).toBe('noopener noreferrer');
   });
 });
